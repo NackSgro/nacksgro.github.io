@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Magic Circle</title>
+<style>
+  :root {
+    color-scheme: dark;
+  }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: radial-gradient(ellipse at center, #1a0f2e 0%, #07040f 70%, #000 100%);
+    overflow-x: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: #e8dcff;
+  }
+  canvas#fx {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;   /* never block clicks or scrolling */
+    z-index: 9999;
+    touch-action: auto;     /* let the page keep scrolling */
+  }
+  main {
+    min-height: 200vh;      /* enough room to scroll so you can test that it doesn't block */
+    padding: 40px 20px;
+    box-sizing: border-box;
+    text-align: center;
+  }
+  h1 {
+    margin-top: 10vh;
+    font-weight: 300;
+    letter-spacing: 0.15em;
+    text-shadow: 0 0 20px #b77bff;
+  }
+  p { opacity: 0.75; }
+  button {
+    margin: 12px;
+    padding: 14px 28px;
+    font-size: 1rem;
+    color: #fff;
+    background: rgba(140, 80, 255, 0.25);
+    border: 1px solid rgba(200, 150, 255, 0.6);
+    border-radius: 999px;
+    cursor: pointer;
+    backdrop-filter: blur(4px);
+    box-shadow: 0 0 18px rgba(160, 100, 255, 0.4);
+  }
+  button:hover { background: rgba(160, 100, 255, 0.45); }
+</style>
+</head>
+<body>
+
+<canvas id="fx"></canvas>
+
+<main>
+  <h1>✦ Summon ✦</h1>
+  <p>Move your mouse, or touch the screen with one or more fingers.</p>
+  <button onclick="alert('Clicked! The effects never blocked this.')">Click me</button>
+  <button>Another button</button>
+  <p style="margin-top:80vh">Scroll freely — the magic follows you.</p>
+</main>
+
+<script>
+(() => {
+  const canvas = document.getElementById('fx');
+  const ctx = canvas.getContext('2d');
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  let W = 0, H = 0;
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  // ---------- Pointer state ----------
+  // Desktop: one "cursor" that trails. Touch: each finger gets its own circle.
+  const cursors = new Map();   // id -> { x, y, tx, ty, lastSeen, isTouch }
+  let mouseId = 'mouse';
+  let mouseActive = false;
+
+  // ---------- Particles ----------
+  const stars = [];   // sparkle particles
+  const RUNES = ['ᚠ','ᚢ','ᚦ','ᚨ','ᚱ','ᚲ','ᚷ','ᚹ','ᚺ','ᚾ','ᛁ','ᛃ','ᛇ','ᛈ','ᛉ','ᛊ','ᛏ','ᛒ','ᛖ','ᛗ','ᛚ','ᛜ','ᛞ','ᛟ'];
+  const PALETTE = [
+    [190, 140, 255],  // violet
+    [120, 200, 255],  // azure
+    [255, 170, 230],  // pink
+    [255, 240, 180],  // gold
+  ];
+
+  function pick(arr) { return arr[(Math.random() * arr.length) | 0]; }
+
+  // Spawn sparkles around a point
+  function spawnStars(x, y, count, spread = 1) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = (0.4 + Math.random() * 2.2) * spread;
+      stars.push({
+        x, y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 0.3,
+        life: 1,
+        decay: 0.012 + Math.random() * 0.02,
+        size: 1 + Math.random() * 2.4,
+        rot: Math.random() * Math.PI,
+        spin: (Math.random() - 0.5) * 0.2,
+        color: pick(PALETTE),
+      });
+    }
+  }
+
+  // Draw a 4-point star sparkle
+  function drawSparkle(x, y, size, rot, [r, g, b], alpha) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.globalAlpha = alpha;
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 3);
+    grad.addColorStop(0, `rgba(${r},${g},${b},0.9)`);
+    grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const a2 = a + Math.PI / 4;
+      ctx.lineTo(Math.cos(a) * size * 2.2, Math.sin(a) * size * 2.2);
+      ctx.lineTo(Math.cos(a2) * size * 0.4, Math.sin(a2) * size * 0.4);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Draw one magic circle at (x, y) with a time-based rotation
+  function drawMagicCircle(c, t, scale = 1) {
+    const { x, y } = c;
+    const R = 70 * scale;
+    const pulse = 0.85 + Math.sin(t * 0.004 + c.seed) * 0.15;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Soft outer glow
+    const glow = ctx.createRadialGradient(0, 0, R * 0.2, 0, 0, R * 1.8);
+    glow.addColorStop(0, `rgba(170, 110, 255, ${0.35 * c.alpha * pulse})`);
+    glow.addColorStop(1, 'rgba(170, 110, 255, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.lineWidth = 1.5;
+    ctx.shadowBlur = 18;
+    ctx.shadowColor = `rgba(190, 140, 255, ${0.9 * c.alpha})`;
+    ctx.strokeStyle = `rgba(210, 170, 255, ${0.85 * c.alpha})`;
+
+    // Outer ring, rotating clockwise
+    ctx.save();
+    ctx.rotate(t * 0.0005 + c.seed);
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.92, 0, Math.PI * 2); ctx.stroke();
+
+    // Star polygon (hexagram-ish)
+    ctx.beginPath();
+    for (let i = 0; i <= 6; i++) {
+      const a = (i * 2 * Math.PI) / 3 - Math.PI / 2;
+      const px = Math.cos(a) * R * 0.85, py = Math.sin(a) * R * 0.85;
+      i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Inner ring rotating the other way, with rune glyphs
+    ctx.save();
+    ctx.rotate(-t * 0.0012 - c.seed);
+    ctx.strokeStyle = `rgba(150, 210, 255, ${0.7 * c.alpha})`;
+    ctx.shadowColor = `rgba(120, 200, 255, ${0.8 * c.alpha})`;
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.62, 0, Math.PI * 2); ctx.stroke();
+
+    ctx.font = `${Math.round(R * 0.16)}px serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = `rgba(230, 200, 255, ${0.9 * c.alpha})`;
+    for (let i = 0; i < RUNES.length; i++) {
+      const a = (i / RUNES.length) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.translate(0, -R * 0.8);
+      ctx.fillText(RUNES[i], 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    ctx.shadowBlur = 0;
+    ctx.restore();
+  }
+
+  // ---------- Input handling ----------
+  function setCursor(id, x, y, isTouch) {
+    let c = cursors.get(id);
+    if (!c) {
+      c = { x, y, tx: x, ty: y, alpha: 0, seed: Math.random() * 10, isTouch, lastSeen: performance.now(), dying: false };
+      cursors.set(id, c);
+    }
+    c.tx = x; c.ty = y;
+    c.lastSeen = performance.now();
+    c.dying = false;
+    return c;
+  }
+
+  // Desktop mouse: smooth trailing cursor
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return; // touch handled separately
+    mouseActive = true;
+    const c = setCursor(mouseId, e.clientX, e.clientY, false);
+    if (Math.random() < 0.6) spawnStars(e.clientX, e.clientY, 1, 0.5);
+  }, { passive: true });
+
+  window.addEventListener('pointerleave', () => {
+    const c = cursors.get(mouseId);
+    if (c) c.dying = true;
+  });
+
+  // Touch: each finger spawns its own circle and star burst at contact
+  function handleTouch(e, isStart) {
+    for (const t of e.changedTouches) {
+      const c = setCursor(t.identifier, t.clientX, t.clientY, true);
+      if (isStart) {
+        c.x = t.clientX; c.y = t.clientY;   // snap in place on touchdown
+        spawnStars(t.clientX, t.clientY, 28, 1.6);
+      } else if (Math.random() < 0.8) {
+        spawnStars(t.clientX, t.clientY, 3, 0.9);
+      }
+    }
+  }
+  window.addEventListener('touchstart', (e) => handleTouch(e, true),  { passive: true });
+  window.addEventListener('touchmove',  (e) => handleTouch(e, false), { passive: true });
+  function endTouch(e) {
+    for (const t of e.changedTouches) {
+      const c = cursors.get(t.identifier);
+      if (c) c.dying = true;
+    }
+  }
+  window.addEventListener('touchend',    endTouch, { passive: true });
+  window.addEventListener('touchcancel', endTouch, { passive: true });
+
+  // ---------- Main loop ----------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(now - last, 50);
+    last = now;
+    ctx.clearRect(0, 0, W, H);
+
+    // Update and draw magic circles
+    for (const [id, c] of cursors) {
+      // Smooth follow (mouse trails; touch follows quickly)
+      const ease = c.isTouch ? 0.35 : 0.12;
+      c.x += (c.tx - c.x) * ease;
+      c.y += (c.ty - c.y) * ease;
+
+      // Fade in / out
+      const target = c.dying ? 0 : 1;
+      c.alpha += (target - c.alpha) * 0.08;
+
+      // Idle desktop cursor disappears after a short pause
+      if (!c.isTouch && now - c.lastSeen > 1500) c.dying = true;
+
+      if (c.alpha < 0.01 && c.dying) { cursors.delete(id); continue; }
+
+      drawMagicCircle(c, now, c.isTouch ? 1.1 : 0.9);
+    }
+
+    // Update and draw sparkles
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = stars.length - 1; i >= 0; i--) {
+      const s = stars[i];
+      s.x += s.vx * (dt / 16);
+      s.y += s.vy * (dt / 16);
+      s.vy += 0.02 * (dt / 16);   // slight gravity
+      s.vx *= 0.98;
+      s.rot += s.spin;
+      s.life -= s.decay * (dt / 16);
+      if (s.life <= 0) { stars.splice(i, 1); continue; }
+      drawSparkle(s.x, s.y, s.size * s.life + 0.5, s.rot, s.color, s.life);
+    }
+    ctx.restore();
+
+    // Cap particle count for performance on low-end phones
+    if (stars.length > 900) stars.splice(0, stars.length - 900);
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+
+</body>
+</html>
